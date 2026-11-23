@@ -38,6 +38,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import zipfile
 from datetime import datetime
@@ -90,6 +91,7 @@ INDEX_COLS = [
     "body_chars", "body_method",
     "n_attachments", "n_attach_ok", "n_attach_scanned",
     "fetch_url", "title", "fetch_time",
+    "n_attach_pending", "n_attach_failed",
 ]
 
 
@@ -164,12 +166,35 @@ def _sniff(head8):
     return "unknown"
 
 
+def _replace_with_retry(src, dst, attempts=5):
+    """os.replace 的 Windows 兜底：目标被杀毒/索引器短暂占用时重试。"""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
+
+
 def atomic_write_bytes(path, data):
-    """先写 .tmp 再 os.replace，避免中断留下半个文件。"""
-    tmp = str(path) + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    """先写唯一临时文件再 os.replace，避免中断留下半个文件、避免并发踩踏。"""
+    parent = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=parent, prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        _replace_with_retry(tmp, path)
+        tmp = ""
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def atomic_write_text(path, text):
@@ -460,6 +485,110 @@ def extract_attachment_text(path, ext):
     return "", "none", False
 
 
+# ==================== 结果归类 / 组装（同步与异步共用） ====================
+
+def attachment_class(att):
+    """
+    把附件记录归类为 ok / pending / failed。
+
+    - ok：下载并解析成功；
+    - pending：可重试失败（连接异常、超时、5xx、429），下次运行应补抓；
+    - failed：永久失败（404/403 等其他 4xx、robots 禁止、超限、过小）。
+
+    旧缓存没有 retryable 字段，按状态字符串做兼容分类。
+    """
+    status = str(att.get("status", "") or "")
+    if status == "ok":
+        return "ok"
+    if att.get("retryable") is True:
+        return "pending"
+    if att.get("retryable") is False:
+        return "failed"
+    if status.startswith("HTTP 429") or status.startswith("HTTP 5"):
+        return "pending"
+    if status.startswith("HTTP 4") or status == "robots":
+        return "failed"
+    if "超限" in status or "过小" in status:
+        return "failed"
+    return "pending"
+
+
+def attachment_pending(obj):
+    """文章是否存在需要下次补抓的附件。"""
+    return any(attachment_class(a) == "pending"
+               for a in (obj.get("attachments", []) or []))
+
+
+def attach_counts(attachments):
+    """统计附件各归类的数量。"""
+    counts = {"ok": 0, "pending": 0, "failed": 0}
+    for att in attachments or []:
+        cls = attachment_class(att)
+        counts[cls] = counts.get(cls, 0) + 1
+    return counts
+
+
+def assemble_article_obj(*, aid, fetch_url, final_url, http_status, page_type,
+                         body_text, body_method, attachments, row, status,
+                         attach_pending=None, fetch_time=None):
+    """
+    组装 body_cache JSON（字段与历史版本保持一致）。
+
+    attach_pending 为 None 时不写该字段，保持同步路径的旧 JSON 形状；
+    异步路径传入布尔值，并附带 n_attach_pending / n_attach_failed。
+    """
+    body_text = body_text or ""
+    meta = {k: str(row.get(k, "") or "") for k in (
+        "article_id", "title", "url", "real_url", "source", "date",
+        "keyword", "level3_code", "level3_name", "unit",
+        "region_code", "region_name")}
+    meta["kind"] = str(row.get("kind", "") or "")
+
+    obj = {
+        "article_id": aid,
+        "status": status,
+        "http_status": http_status,
+        "page_type": page_type,
+        "fetch_url": fetch_url,
+        "final_url": final_url,
+        "body_text": body_text[:500000],       # 防御性截断，正常政府页远小于此
+        "body_method": body_method,
+        "body_chars": len(body_text),
+        "attachments": attachments,
+        "meta": meta,
+        "fetch_time": fetch_time or now_str(),
+    }
+    if attach_pending is not None:
+        counts = attach_counts(attachments)
+        obj["attach_pending"] = bool(attach_pending)
+        obj["n_attach_pending"] = counts["pending"]
+        obj["n_attach_failed"] = counts["failed"]
+    return obj
+
+
+def build_index_row(obj, row):
+    """由 JSON 对象生成 body_index.csv 的一行（列见 INDEX_COLS）。"""
+    attachments = obj.get("attachments", []) or []
+    counts = attach_counts(attachments)
+    meta = obj.get("meta", {}) or {}
+    return {
+        "article_id": obj.get("article_id", ""),
+        "status": obj.get("status", ""),
+        "http_status": obj.get("http_status", ""),
+        "page_type": obj.get("page_type", ""),
+        "body_chars": obj.get("body_chars", 0),
+        "body_method": obj.get("body_method", ""),
+        "n_attachments": len(attachments),
+        "n_attach_ok": sum(1 for a in attachments if a.get("status") == "ok"),
+        "n_attach_scanned": sum(1 for a in attachments if a.get("is_scanned")),
+        "fetch_url": obj.get("fetch_url", ""),
+        "title": meta.get("title", ""),
+        "fetch_time": obj.get("fetch_time", ""),
+        "n_attach_pending": counts["pending"],
+        "n_attach_failed": counts["failed"],
+    }
+
+
 # ==================== 逐条处理 ====================
 
 def process_one(row, session, cache_dir, host_state, robots_cache, refresh, save_html=False):
@@ -545,38 +674,15 @@ def process_one(row, session, cache_dir, host_state, robots_cache, refresh, save
                     attachments.append(rec)
                 status = OK_STATUS if body_text else "no_body"
 
-    n_ok = sum(1 for a in attachments if a.get("status") == "ok")
-    n_scan = sum(1 for a in attachments if a.get("is_scanned"))
-    meta = {k: str(row.get(k, "") or "") for k in (
-        "article_id", "title", "url", "real_url", "source", "date",
-        "keyword", "level3_code", "level3_name", "unit",
-        "region_code", "region_name")}
-    meta["kind"] = str(row.get("kind", "") or "")
-
-    obj = {
-        "article_id": aid,
-        "status": status,
-        "http_status": http_status,
-        "page_type": page_type,
-        "fetch_url": fetch_url,
-        "final_url": final_url,
-        "body_text": body_text[:500000],       # 防御性截断，正常政府页远小于此
-        "body_method": body_method,
-        "body_chars": len(body_text),
-        "attachments": attachments,
-        "meta": meta,
-        "fetch_time": now_str(),
-    }
+    obj = assemble_article_obj(
+        aid=aid, fetch_url=fetch_url, final_url=final_url,
+        http_status=http_status, page_type=page_type,
+        body_text=body_text, body_method=body_method,
+        attachments=attachments, row=row, status=status)
     atomic_write_text(os.path.join(bucket, f"{aid}.txt"), body_text)
     atomic_write_text(json_path, json.dumps(obj, ensure_ascii=False, indent=1))
 
-    index_row = {
-        "article_id": aid, "status": status, "http_status": http_status,
-        "page_type": page_type, "body_chars": len(body_text),
-        "body_method": body_method, "n_attachments": len(attachments),
-        "n_attach_ok": n_ok, "n_attach_scanned": n_scan,
-        "fetch_url": fetch_url, "title": meta["title"], "fetch_time": obj["fetch_time"],
-    }
+    index_row = build_index_row(obj, row)
     return index_row, status
 
 
@@ -598,6 +704,10 @@ def load_ok_ids(progress_path):
         return set()
     if not {"source", "plan_key", "status"}.issubset(df.columns):
         return set()
+    # 同一 article_id 可能被多轮写入（ok → partial → ok）；只看最后一条，
+    # 否则异步版本写入的 partial 会被更早的 ok 掩盖，导致失败附件被永久跳过。
+    df = df[df["source"] == "body"]
+    df = df.drop_duplicates(subset=["plan_key"], keep="last")
     return set(df.loc[df["status"] == OK_STATUS, "plan_key"])
 
 

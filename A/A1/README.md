@@ -376,6 +376,28 @@ A/A1/
 - **可追溯**：`--save-html` 额外保存 `body_cache/raw_html/<aid>.html.gz`，便于换抽取器后重放；
   附件同时记录绝对路径与相对路径（`path_rel/text_rel`），换数据根后仍可定位。
 
+**`fetch/techfin_fetch_async.py` —— 异步版（aiohttp）。** 与同步版共用 `body_cache` 与解析逻辑；
+默认 8 篇文章并发、全局 16 连接、单域 2 连接、同域请求间隔沿用 `HOST_MIN_INTERVAL`、
+单文章附件并发 2、解析线程 2。附件改为流式下载（临时文件 + SHA1/大小/真实类型校验 + 原子替换）。要点：
+
+- **状态**：正文成功但附件可重试失败时，JSON 顶层仍为 `ok` 并写 `attach_pending=true`；
+  `body_index.csv` / `body_progress.csv` 记 `partial`。下次运行只补附件、不重抓网页。
+- **永久失败**（404/403/超限/过小/robots）记 `retryable=false`，不无限重试。
+- **运行**：`python fetch/techfin_fetch_async.py --limit 30`；`--retry-attachments-only` 只补附件。
+  `run_all.py --fetch-engine async|sync` 切换引擎（已验收，默认 `async`；`sync` 可回退）。
+- **参数**：见 `config/topic_config.py` 的 `FETCH_*` / `HTTP_*` 常量，CLI 可覆盖。
+
+**异步版验收记录（2026-11-23）**
+
+- 搜索语料 30 条：正文 29/30 完全一致（96.7%），附件 4/4 的 SHA1/字节/解析结果一致；
+  1 条 CSDN 博客同步 200、异步返回 HTTP 521（站点反爬瞬态差异，非代码问题）。
+- 官方源 30 条：正文 30/30、附件 22/22 的 SHA1/字节/text_chars/text_method/is_scanned 全部一致。
+- 官方源 100 条压测：99 成功、87/87 附件成功，耗时 585.6 秒，峰值 RSS 约 1.06 GB
+  （主要由一个 14.7 MB PDF 的 pdfplumber 解析造成，为峰值而非泄漏）。
+- 离线专项：并发上限（单文章 2 / 单域 2 / 全局 4）、事件循环心跳（最大停顿 18ms）、
+  Ctrl+C 与断点续跑（40 条）均通过。
+- 对照脚本：`python tests/compare_fetch_ab.py <sync_root> <async_root> --report <md>`。
+
 **`extract/techfin_extract_points.py` —— 抽已启用指标的数值数据点。** 读 `body_cache/`（**纯读，不发请求**）：
 - **规则层**（零成本）正则匹配"XX 区新增高新技术企业 123 家"等；**LLM 层**（Claude Sonnet 5.5，
   结构化输出）在提到指标时兜底，专门区分 `actual`（实际/累计/现有）与 `planned/target`（拟/计划/目标）。
@@ -406,7 +428,8 @@ A/A1/
 地区覆盖、**多源冲突组**、缺口统计、随机抽检样本）。
 
 **依赖**：`pip install -r ../../requirements.txt`（版本清单见仓库根 `requirements.txt`）。其中
-`pandas / requests / beautifulsoup4` 是硬依赖；`trafilatura / pdfplumber / openpyxl / xlrd / anthropic`
+`pandas / requests / beautifulsoup4` 是硬依赖；异步抓取引擎另需 `aiohttp`；
+`trafilatura / pdfplumber / openpyxl / xlrd / anthropic`
 可按需安装，缺哪个就降级：trafilatura→bs4、PDF/xlsx/xls→跳过并标记；缺 `anthropic` 时
 `--extractor rule` 纯规则模式可离线跑完全流程。docx 由标准库 `zipfile` 解析，不依赖 `python-docx`。
 

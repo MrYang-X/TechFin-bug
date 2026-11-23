@@ -55,6 +55,18 @@ STEPS = [
 DEFAULT_KEYS = ["fetch", "ocr", "clean", "extract", "verify"]
 VALID_KEYS = [s["key"] for s in STEPS]
 
+# fetch 步可按引擎切换：async 为 aiohttp 异步版（默认），sync 为现有同步脚本（回退）。
+FETCH_ENGINES = {
+    "sync": "fetch/techfin_fetch_body.py",
+    "async": "fetch/techfin_fetch_async.py",
+}
+
+
+def step_script(step, args):
+    if step["key"] == "fetch":
+        return FETCH_ENGINES[args.fetch_engine]
+    return step["script"]
+
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="A/A1 一键按序跑")
@@ -70,6 +82,8 @@ def parse_args(argv=None):
     ap.add_argument("--list", action="store_true", help="只打印将按序执行的步骤，不执行")
     ap.add_argument("--no-prompt", action="store_true",
                     help="无参数时也跳过交互菜单，直接跑默认处理链（脚本/CI 用）")
+    ap.add_argument("--fetch-engine", choices=sorted(FETCH_ENGINES), default="async",
+                    help="fetch 步使用哪个引擎：async=aiohttp 异步版（默认）；sync=现有同步脚本（回退）")
     # 以下两项只透传给「数值抽取」步；其它步不识别这些参数。
     ap.add_argument("--extractor", choices=["rule", "hybrid"],
                     help="透传给数值抽取步：rule=只跑规则层；hybrid=规则+LLM（默认）")
@@ -182,7 +196,7 @@ def main(argv=None):
     print(f"  数据根：{out_root}")
     for s in steps:
         extra = "  [--limit N]" if (args.limit and s["limit"]) else ""
-        print(f"  · {s['label']:16s} → {s['script']}{extra}")
+        print(f"  · {s['label']:16s} → {step_script(s, args)}{extra}")
     print("=" * 60)
     if any(s["key"] == "extract" for s in steps):
         has_key = bool(os.environ.get("ANTHROPIC_API_KEY")
@@ -200,7 +214,8 @@ def main(argv=None):
         return 0
 
     for i, s in enumerate(steps, 1):
-        cmd = [sys.executable, str(TOPIC_DIR / s["script"]), "--output-dir", str(out_root)]
+        cmd = [sys.executable, str(TOPIC_DIR / step_script(s, args)),
+               "--output-dir", str(out_root)]
         if args.limit and s["limit"]:
             cmd += ["--limit", str(args.limit)]
         if s["key"] == "extract":

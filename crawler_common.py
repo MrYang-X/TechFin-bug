@@ -187,16 +187,25 @@ def get_random_headers(referer="https://news.baidu.com/"):
     }
 
 
-def guess_encoding(resp):
-    """
-    从响应中探测正确编码，返回规范化编码名（如 "gb18030" / "utf-8"）。
+def _header_charset(headers):
+    """从响应头取 charset（headers 可为 dict 或 aiohttp 的 CIMultiDict）。"""
+    try:
+        ctype = headers.get("Content-Type", "") or ""
+    except Exception:
+        ctype = ""
+    m = re.search(r"charset=[\"']?([\w-]+)", ctype, re.I)
+    return m.group(1) if m else None
 
-    搜索引擎源（百度/Bing/360）固定 UTF-8，旧版对此直接写死 resp.encoding="utf-8"
-    并无问题；但政府网站大量使用 GB2312/GBK，写死 UTF-8 会把正文解成乱码。
-    依次尝试：
+
+def guess_encoding_from(headers, content, apparent_encoding=None):
+    """
+    纯函数版编码探测：不依赖 requests.Response，供 aiohttp 抓取复用。
+
+    搜索引擎源（百度/Bing/360）固定 UTF-8；但政府网站大量使用 GB2312/GBK，
+    写死 UTF-8 会把正文解成乱码。依次尝试：
       1) HTTP 头 Content-Type 的 charset；
       2) 响应体前 4KB 的 <meta charset> / <meta http-equiv="Content-Type">；
-      3) resp.apparent_encoding（底层 charset-normalizer，已随 requests 安装）；
+      3) apparent_encoding（底层 charset-normalizer，已随 requests 安装）；
       4) 兜底 utf-8。
 
     并把 gb2312/gbk/gb18030 统一归到 **gb18030**——它是 GBK/GB2312 的超集，
@@ -204,20 +213,18 @@ def guess_encoding(resp):
     latin-1/iso-8859-1 的中文页，则改交给自动猜测。
     """
     # 1) HTTP 头
-    ctype = resp.headers.get("Content-Type", "") or ""
-    m = re.search(r"charset=[\"']?([\w-]+)", ctype, re.I)
-    enc = m.group(1) if m else None
+    enc = _header_charset(headers)
 
     # 2) HTML meta（同时覆盖 <meta charset="gbk"> 与 content="text/html; charset=gbk"）
     if not enc:
-        head = (resp.content or b"")[:4096]
+        head = (content or b"")[:4096]
         m = re.search(rb"charset=[\"']?([\w-]+)", head, re.I)
         if m:
             enc = m.group(1).decode("ascii", "ignore")
 
     # 3) 自动猜测（charset-normalizer）
     if not enc:
-        enc = resp.apparent_encoding
+        enc = apparent_encoding
 
     # 4) 兜底
     enc = (enc or "utf-8").strip().lower()
@@ -226,8 +233,23 @@ def guess_encoding(resp):
         return "gb18030"
     if enc in ("iso-8859-1", "latin-1", "latin1", "windows-1252"):
         # 对中文页这是常见的错误声明，交给自动猜测
-        return (resp.apparent_encoding or "utf-8").lower()
+        return (apparent_encoding or "utf-8").lower()
     return enc
+
+
+def decode_html(content, headers, apparent_encoding=None):
+    """按探测到的编码解码 HTML；坏字节用 replace，避免整篇失败。"""
+    enc = guess_encoding_from(headers, content, apparent_encoding)
+    try:
+        return content.decode(enc, errors="replace"), enc
+    except LookupError:
+        return content.decode("utf-8", errors="replace"), "utf-8"
+
+
+def guess_encoding(resp):
+    """从 requests.Response 探测编码（保留旧签名，供现有采集脚本使用）。"""
+    return guess_encoding_from(
+        resp.headers, resp.content or b"", resp.apparent_encoding)
 
 
 def random_delay(min_delay, max_delay):
@@ -473,19 +495,19 @@ _SOFT_BLOCK_MARKERS = ("验证码", "verify", "captcha", "安全检测",
 _SMALL_PAGE_CHARS = 3000
 
 
-def blocking_reason(resp):
+def blocking_reason_text(text):
     """
-    判断响应是否被反爬拦截或解码异常，返回原因字符串（正常则返回 ""）。
+    纯文本版反爬/解码异常识别：不依赖 requests.Response，供 aiohttp 抓取复用。
 
     正常结果页含 <html 与结果节点；被拦截时各源均返回验证/跳转页，
     且常以 HTTP 200 伪装成功。这里只看内容特征，分两档：
       - 硬特征命中即拦（百度"安全验证"、搜狗"antispider"、360"访问过于频繁"等）。
       - 软特征仅在"短页面 + 验证词"时拦，避免误杀正常新闻。
-    另外：未安装 brotli 而声明了 br 时，resp.text 会是二进制乱码，一并识别。
+    另外：未安装 brotli 而声明了 br 时，正文会是二进制乱码，一并识别。
     这是为了把"被拦截"和"真的没结果"区分开——否则会静默返回空。
     本模块主题无关，只做纯文本特征，不含任何站点选择器。
     """
-    body = resp.text or ""
+    body = text or ""
     if not body:
         return ""
     for marker in _HARD_BLOCK_MARKERS:
@@ -500,6 +522,11 @@ def blocking_reason(resp):
     if "<html" not in body.lower():
         return "响应体非HTML，疑似编码解码失败"
     return ""
+
+
+def blocking_reason(resp):
+    """判断 requests.Response 是否被反爬拦截（保留旧签名）。"""
+    return blocking_reason_text(resp.text or "")
 
 
 # ==================== 清洗与输出 ====================
