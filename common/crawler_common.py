@@ -9,7 +9,7 @@
 见 is_relevant() / is_noise_source() / random_delay() 的签名。
 
 主题相关配置放在各主题目录的 topic_config.py；各采集脚本用文件头的一段
-引导代码把仓库根加入 sys.path 后 import 本模块（脚本在 A/A1/，本模块在仓库根，
+引导代码把仓库根加入 sys.path 后 import 本模块（脚本在 A/A1/，本模块在 common/ 包内，
 Python 只会把脚本自身目录放进 sys.path，父目录不会自动可见）。
 """
 

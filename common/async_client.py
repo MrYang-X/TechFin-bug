@@ -4,7 +4,7 @@
 职责：为抓取脚本提供可复用的 aiohttp.ClientSession、连接池、域名限速、
 robots.txt 缓存、统一超时/重试，以及流式下载（临时文件 + SHA1 + 原子替换）。
 
-本模块**不允许 import 任何主题配置**（与 crawler_common.py 的定位一致）。
+本模块**不允许 import 任何主题配置**（与 common/crawler_common.py 的定位一致）。
 并发数、超时、重试等由调用方通过 AsyncHttpConfig 传入；未传时使用本文件的默认值。
 """
 
@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from crawler_common import decode_html, get_random_headers
+from .crawler_common import decode_html, get_random_headers
 
 try:  # charset-normalizer 随 requests 安装；缺失时降级为不自动猜测
     from charset_normalizer import from_bytes as _charset_from_bytes
