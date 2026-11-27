@@ -39,7 +39,7 @@
 本目录不创建 `techfin_common_output/`（旧产物只在 A/A1 只读保留）；`run_all.py` 可按序一键跑主链。
 
 通用的爬虫机械（目录分配、日志、日期解析、清洗、导出、累积合并）在**仓库根**
-的 `crawler_common.py`，与主题无关，不要在本目录里复制一份。
+的 `common/crawler_common.py`，与主题无关，不要在本目录里复制一份。
 
 ---
 
@@ -48,10 +48,10 @@
 没有任何**业务脚本**互相 import；只有 `config/` 下的模块被各脚本 import。各脚本是对等关系，只通过文件耦合。
 
 ```
-crawler_common.py      （仓库根；叶子模块：通用工具，不 import 任何本地模块）
+common/crawler_common.py （仓库根 common/ 包内；叶子模块：通用工具，不 import 任何本地模块）
 config/topic_config.py    （叶子模块：本主题常量，不 import 任何本地模块）
 config/extract_config.py  （叶子模块：数值抽取规则/地区别名/LLM 契约，不 import 本地模块）
-config/paths.py           （路径契约：import topic_config + crawler_common，统一数据根/报告根/清单）
+config/paths.py           （路径契约：import topic_config + common.crawler_common，统一数据根/报告根/清单）
 config/region_rules.py    （地区识别：import topic_config + extract_config，抽取与清洗共用）
         ▲
         │ import
@@ -100,7 +100,7 @@ report/verify_points.py           ──读数据点 CSV──→ ──写─�
 report/verify_corpus.py           ──读两份累积总库──→ ──写──→ data/<运行目录>/corpus_verification.md
 ```
 
-> **脚本可在任意工作目录执行**：每个脚本都向上定位 `crawler_common.py`（仓库根）与
+> **脚本可在任意工作目录执行**：每个脚本都向上定位 `common/crawler_common.py`（仓库根）与
 > `config/topic_config.py`（主题目录 A/A3），输出根锚定到 A/A3——不依赖当前工作目录。
 
 > `techfin_curate.py` 是「提纯器」不是「必经关卡」：`techfin_extract_points.py` 读不到 `curated_corpus.csv`
@@ -111,8 +111,8 @@ report/verify_corpus.py           ──读两份累积总库──→ ──写
 > 只写自己的产物"，与 `verify_corpus.py` 同款解耦模式。
 
 > 为什么脚本开头有一段"向上找两根锚点"的代码：Python 只把**脚本自身所在目录**放进 `sys.path`，
-> 不包含父目录。脚本现在在子目录（如 `collect/`），而通用工具在**仓库根**、配置在**主题目录的
-> `config/`**，故脚本逐级向上定位这两处（`crawler_common.py` 与 `config/topic_config.py`），
+> 不包含父目录。脚本现在在子目录（如 `collect/`），而通用工具在**仓库根 common/ 包**、配置在**主题目录的
+> `config/`**，故脚本逐级向上定位这两处（`common/crawler_common.py` 与 `config/topic_config.py`），
 > 分别加进 `sys.path`，并把**主题目录 A/A3** 作为输出锚点。写成"逐级向上找"故不写死层数，
 > `A/A3`、`B/B2` 或更深的目录都能用。
 
@@ -148,7 +148,7 @@ from paths import (  # noqa: E402
 - 必须紧贴被抑制的 import 上一行，中间不要再隔其它注释；`# noqa: E402` 保留在 import 行上。
 - 多行 `from ... import (...)` 放在 `from` 行的上一行（不要放进括号里）。
 - `try` 块/函数内的惰性导入放在该 import 的上一行，缩进与 import 对齐。
-- `crawler_common` 位于仓库根、可正常解析，无需注释。
+- `common.crawler_common` 位于仓库根 `common/` 包内、可正常解析（需仓库根在 sys.path），无需注释。
 - 如果本机同时把 `A/A3/config` 标成了 Sources root，这些注释会被提示为「冗余抑制」弱警告；
   仓库统一以注释方案为准，可移除源根或忽略该提示。
 
@@ -159,7 +159,7 @@ from paths import (  # noqa: E402
 
 | 文件 | 作用 | 输入 | 输出 |
 |---|---|---|---|
-| `../../crawler_common.py`（仓库根） | 通用机械：目录/日志/日期/清洗/导出/累积合并/请求头/反爬识别/编码探测；**主题无关** | —（被各脚本 import） | —（函数库） |
+| `../../common/crawler_common.py`（仓库根 common/ 包） | 通用机械：目录/日志/日期/清洗/导出/累积合并/请求头/反爬识别/编码探测；**主题无关** | —（被各脚本 import） | —（函数库） |
 | `config/topic_config.py` | 本主题常量：指标体系 `INDEX_KEYWORDS`、地区 `GUANGDONG_REGIONS`、噪声源、采集节奏、产物契约 | —（被 import） | — |
 | `config/extract_config.py` | 数值抽取契约：指标词族 / 数值·动词正则 / 地区别名 / LLM prompt+schema+model | —（被 import） | — |
 | `collect/TechFin-bug.py` | 搜索引擎采集（百度 / Bing / 360） | 检索计划（`INDEX_KEYWORDS` × `GUANGDONG_REGIONS`） | `search_*` + `tech_fin_news.csv` |
@@ -397,7 +397,7 @@ A/A3/
 抽 HTML 正文（trafilatura，缺则 bs4 兜底）与**文字型附件**（PDF/doc/docx/xls/xlsx，按 magic bytes
 分派解析）。结果落 `body_cache/`，**跨轮复用**（这是"改抽取规则不重抓网页"的关键）。要点：
 
-- **编码**：政府站多为 GBK，用 `crawler_common.guess_encoding` 探测（不再硬编码 UTF-8）。
+- **编码**：政府站多为 GBK，用 `common.crawler_common.guess_encoding` 探测（不再硬编码 UTF-8）。
 - **礼貌与合规**：按主机限速（`HOST_MIN_INTERVAL`）+ 遵守 robots.txt（`ROBOTS_ENFORCE`）。
 - **扫描件 PDF 不做 OCR**：正文密度过低判为扫描件并标记 `is_scanned`（缺口在报告里可见）。
 - **断点续跑**：已成功（status=ok）跳过；失败/被拦的重跑自动重试。
@@ -753,7 +753,7 @@ python tests/test_accuracy_regression.py
    指标/单位映射从目标库的 `dim_index_measure` 读取，不硬编码具体指标码。新主题仍建议共用
    仓库根的 `db/` schema，不要按主题复制一套数据库。
 
-**不需要碰 `crawler_common.py`。** 这正是把它拆出去的目的：通用机械一份，主题差异各管各的。
+**不需要碰 `common/crawler_common.py`。** 这正是把它拆出去的目的：通用机械一份，主题差异各管各的。
 不同主题的输出根互相独立，因此**当日序号互不干扰**（`resolve_run_dir` 只扫本主题的输出根，
 `A/A2` 的第一次爬取同样叫 `-1`）。
 

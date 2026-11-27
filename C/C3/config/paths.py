@@ -7,10 +7,10 @@
   - 每个运行目录写 `_run.json`，让目录自描述（阶段、脚本、参数、输入输出、状态）。
 
 设计约束：
-  - 本模块属于主题配置层，可以 import `topic_config` 与 `crawler_common`；
-    `crawler_common` 不允许反向 import 本模块（保持主题无关）。
+  - 本模块属于主题配置层，可以 import `topic_config` 与 `common.crawler_common`；
+    `common.crawler_common` 不允许反向 import 本模块（保持主题无关）。
   - 写清单失败只打印中文警告，绝不阻断采集/抽取/入库主流程。
-  - 目录分配仍复用 `crawler_common.resolve_run_dir()`（YYYY.M.D-N，永远新建下一个序号）。
+  - 目录分配仍复用 `common.crawler_common.resolve_run_dir()`（YYYY.M.D-N，永远新建下一个序号）。
 """
 
 from __future__ import annotations
@@ -32,9 +32,9 @@ import topic_config as cfg
 CONFIG_DIR = Path(__file__).resolve().parent
 TOPIC_DIR = CONFIG_DIR.parent
 
-# 仓库根：向上找 crawler_common.py，找不到则为 None（只影响 manifest 里的相对路径）
+# 仓库根：向上找 common/crawler_common.py，找不到则为 None（只影响 manifest 里的相对路径）
 REPO_ROOT = next(
-    (p for p in CONFIG_DIR.parents if (p / "crawler_common.py").exists()),
+    (p for p in CONFIG_DIR.parents if (p / "common" / "crawler_common.py").exists()),
     None,
 )
 
@@ -44,8 +44,8 @@ def now_str() -> str:
 
 
 def _cc():
-    """延迟导入 crawler_common，避免 paths 被 import 时 sys.path 尚未就绪。"""
-    from crawler_common import resolve_output_root, resolve_run_dir
+    """延迟导入 common.crawler_common，避免 paths 被 import 时 sys.path 尚未就绪。"""
+    from common.crawler_common import resolve_output_root, resolve_run_dir
 
     return resolve_output_root, resolve_run_dir
 

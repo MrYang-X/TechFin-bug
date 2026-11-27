@@ -2,7 +2,7 @@
 科技金融指数研究 —— 官方政策源采集（用于与搜索引擎语料交叉印证）
 
 依赖：pip install requests beautifulsoup4 pandas
-通用工具见仓库根 crawler_common.py；本主题配置见同目录 topic_config.py
+通用工具见仓库根 common/crawler_common.py；本主题配置见同目录 topic_config.py
 （官方源清单 SOURCES 也在那里）；依赖关系与用法见同目录 README.md。
 
 与 TechFin-bug.py 的分工：
@@ -39,20 +39,20 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-# ---- 引导：通用工具在仓库根，而本脚本在 A/A1/（原因见 TechFin-bug.py 同段注释）
-# 向上找两个锚点：仓库根（crawler_common.py）与主题目录（config/topic_config.py）。
+# ---- 引导：通用工具在仓库根 common/ 包内，而本脚本在 A/A1/（原因见 TechFin-bug.py 同段注释）
+# 向上找两个锚点：仓库根（common/crawler_common.py）与主题目录（config/topic_config.py）。
 # 脚本进了子目录后，"脚本自身目录"不再是配置所在，故必须显式定位这两处。
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
-sys.path.insert(0, str(_REPO_ROOT))             # → crawler_common
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+sys.path.insert(0, str(_REPO_ROOT))             # → common.crawler_common
 sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_config
 
 # 本脚本所在目录同样要在 sys.path 上：正常 `python 脚本.py` 时 Python 会自动把
@@ -64,7 +64,7 @@ sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_con
 import topic_config as cfg  # noqa: E402  （须在 sys.path 引导之后导入）
 # noinspection PyUnresolvedReferences
 from paths import finish_run_manifest, new_pipeline_run, pipeline_root  # noqa: E402
-from crawler_common import (  # noqa: E402
+from common.crawler_common import (  # noqa: E402
     append_progress,
     blocking_reason,
     clean_dataframe,

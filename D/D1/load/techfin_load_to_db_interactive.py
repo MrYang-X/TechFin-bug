@@ -42,17 +42,17 @@ _LOAD_ROOT = _TOPIC_DIR / "reports" / "db_load"
 _OUT_OVERRIDE: str | None = None      # 命令行 --output-dir
 _REPORT_OVERRIDE: str | None = None   # 命令行 --report-root
 
-# 复用仓库根 crawler_common 的运行目录正则；找不到时退回本地等价正则
+# 复用仓库根 common.crawler_common 的运行目录正则；找不到时退回本地等价正则
 _REPO_ROOT = None
 for _p in Path(__file__).resolve().parents:
-    if (_p / "crawler_common.py").exists():
+    if (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
         break
 if _REPO_ROOT is not None:
     sys.path.insert(0, str(_REPO_ROOT))
     sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / paths
     try:
-        from crawler_common import RUN_DIR_RE  # noqa: E402
+        from common.crawler_common import RUN_DIR_RE  # noqa: E402
     except Exception:
         RUN_DIR_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})-(\d+)$")
     try:

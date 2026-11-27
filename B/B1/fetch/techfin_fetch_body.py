@@ -20,7 +20,7 @@
   - python-docx / olefile 未在代码中使用，无需安装
   - trafilatura 缺失 → 降级 BeautifulSoup(html.parser) 正文启发式
   - pdfplumber 缺失 → PDF 正文留空并标记，不静默丢
-  本机限制：无 brotli，故请求头沿用 crawler_common.get_random_headers（只声明 gzip,deflate），
+  本机限制：无 brotli，故请求头沿用 common.crawler_common.get_random_headers（只声明 gzip,deflate），
   不要自定义 Accept-Encoding。
 
 用法：
@@ -50,21 +50,21 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-# ---- 引导：通用工具在仓库根，而本脚本在 A/A1/。Python 只把【脚本自身目录】
-# ---- 放进 sys.path，父目录不会自动可见，故向上逐级找 crawler_common.py。
-# 向上找两个锚点：仓库根（crawler_common.py）与主题目录（config/topic_config.py）。
+# ---- 引导：通用工具在仓库根 common/ 包内，而本脚本在 A/A1/。Python 只把【脚本自身目录】
+# ---- 放进 sys.path，父目录不会自动可见，故向上逐级找 common/crawler_common.py。
+# 向上找两个锚点：仓库根（common/crawler_common.py）与主题目录（config/topic_config.py）。
 # 脚本进了子目录后，"脚本自身目录"不再是配置所在，故必须显式定位这两处。
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
-sys.path.insert(0, str(_REPO_ROOT))             # → crawler_common
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+sys.path.insert(0, str(_REPO_ROOT))             # → common.crawler_common
 sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_config
 
 # （配置目录已由上面的主题目录引导加入 sys.path）
@@ -73,7 +73,7 @@ sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_con
 import topic_config as cfg  # noqa: E402
 # noinspection PyUnresolvedReferences
 from paths import finish_run_manifest, new_pipeline_run, pipeline_root  # noqa: E402
-from crawler_common import (  # noqa: E402
+from common.crawler_common import (  # noqa: E402
     append_progress,
     blocking_reason,
     get_random_headers,
@@ -110,7 +110,7 @@ def now_str():
 
 
 def pick_url(row):
-    """抓取用链接：优先 real_url，其次 url（与 crawler_common._link_col 同义）。
+    """抓取用链接：优先 real_url，其次 url（与 common.crawler_common._link_col 同义）。
     注意跳过缺失值——两库列不一致，concat 后会出现 NaN，而 str(nan)=="nan" 会被误当链接。"""
     for c in ("real_url", "url"):
         v = row.get(c)
@@ -586,7 +586,7 @@ def load_ok_ids(progress_path):
     """
     读续跑台账，返回**已成功（status=ok）**的 plan_key 集合。
 
-    与 crawler_common.load_progress 的区别：后者返回全部记录（含 failed/blocked），
+    与 common.crawler_common.load_progress 的区别：后者返回全部记录（含 failed/blocked），
     若用它做跳过判据，一次网络抖动导致的失败会被永久跳过、永不补抓。这里只跳 ok，
     失败的会在重跑时自动重试。
     """

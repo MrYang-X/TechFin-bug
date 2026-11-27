@@ -34,8 +34,8 @@ from pathlib import Path
 
 TOPIC_DIR = Path(__file__).resolve().parent   # 本文件就在 A/A1 根，即主题目录
 
-# 引导路径：仓库根（crawler_common）与主题 config（topic_config / paths）
-_REPO_ROOT = next((p for p in TOPIC_DIR.parents if (p / "crawler_common.py").exists()), None)
+# 引导路径：仓库根（common.crawler_common）与主题 config（topic_config / paths）
+_REPO_ROOT = next((p for p in TOPIC_DIR.parents if (p / "common" / "crawler_common.py").exists()), None)
 if _REPO_ROOT is not None:
     sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(TOPIC_DIR / "config"))

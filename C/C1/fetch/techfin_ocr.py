@@ -3,7 +3,7 @@
 
 职责：读 techfin_fetch_body.py 的正文缓存 body_cache/，把【被判为扫描件（is_scanned=True）的 PDF 附件】
 用**本地 PaddleOCR**（PP-OCRv5）补出文本，写回缓存（同名 .txt + 更新 JSON 字段）。
-**纯本地、不发任何网络请求**；**不 import 任何业务脚本**（只读 crawler_common / topic_config）。
+**纯本地、不发任何网络请求**；**不 import 任何业务脚本**（只读 common.crawler_common / topic_config）。
 
 为什么独立成 pass：techfin_fetch_body.py 会跳过"已成功抓取"的条目（含已下载的扫描件），故补 OCR 必须在
 fetch 之外单独跑一遍；techfin_fetch_body.py 也因此不必依赖 paddle。
@@ -29,20 +29,20 @@ from pathlib import Path
 
 import pandas as pd
 
-# ---- 引导：通用工具在仓库根，本脚本在 A/A1/ ----
-# 向上找两个锚点：仓库根（crawler_common.py）与主题目录（config/topic_config.py）。
+# ---- 引导：通用工具在仓库根 common/ 包内，本脚本在 A/A1/ ----
+# 向上找两个锚点：仓库根（common/crawler_common.py）与主题目录（config/topic_config.py）。
 # 脚本进了子目录后，"脚本自身目录"不再是配置所在，故必须显式定位这两处。
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
-sys.path.insert(0, str(_REPO_ROOT))             # → crawler_common
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+sys.path.insert(0, str(_REPO_ROOT))             # → common.crawler_common
 sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_config
 
 # （配置目录已由上面的主题目录引导加入 sys.path）
@@ -56,7 +56,7 @@ from paths import (  # noqa: E402
     pipeline_root,
     resolve_cache_path,
 )
-from crawler_common import (  # noqa: E402
+from common.crawler_common import (  # noqa: E402
     run_logging,
 )
 

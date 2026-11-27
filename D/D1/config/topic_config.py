@@ -1,7 +1,7 @@
 """
 主题配置：科技金融指数研究 · D1 政策与服务环境
 
-**新增一个主题时，主要就是改这个文件。** 通用机械都在仓库根的 crawler_common.py，
+**新增一个主题时，主要就是改这个文件。** 通用机械都在仓库根的 common/crawler_common.py，
 本文件只放"这个主题特有"的东西：检索词、噪声源、采集范围、官方源清单、产物契约。
 
 三个脚本都会 import 本文件，谁都不 import 谁（详见 README.md 的依赖图）。
@@ -43,7 +43,7 @@ BLOCKABLE_LEVEL3 = []
 # "科技经费"）走 AUTH_EXTRA_TERMS 兜底。
 
 # 相关性约束（核心词 / 限定词）：只有当检索词【整串】出现在 QUALIFIER_TERMS 里时，
-# CORE_TERMS 才参与判断（见 crawler_common.is_relevant）。本主题的检索词都是独立
+# CORE_TERMS 才参与判断（见 common.crawler_common.is_relevant）。本主题的检索词都是独立
 # 强词，无需"与核心词共现"的约束，故 QUALIFIER_TERMS 置空——该机制整体停用。
 # 两个常量保留为空列表是因为两个爬虫的调用点仍传入它们（TechFin-bug.py、
 # techfin_authoritative.py）；将来若引入易泛化的词，填 QUALIFIER_TERMS 即可重新启用。

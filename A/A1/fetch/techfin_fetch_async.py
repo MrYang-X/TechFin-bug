@@ -38,17 +38,17 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
-# ---- 引导：仓库根（crawler_common.py / async_client.py）、主题配置目录、fetch 目录 ----
+# ---- 引导：仓库根（common/crawler_common.py / common/async_client.py）、主题配置目录、fetch 目录 ----
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
 
 sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_TOPIC_DIR / "config"))
@@ -58,9 +58,9 @@ sys.path.insert(0, str(_TOPIC_DIR / "fetch"))
 import topic_config as cfg  # noqa: E402
 # noinspection PyUnresolvedReferences
 from paths import finish_run_manifest, new_pipeline_run, pipeline_root  # noqa: E402
-from crawler_common import append_progress, blocking_reason_text, run_logging  # noqa: E402
+from common.crawler_common import append_progress, blocking_reason_text, run_logging  # noqa: E402
 import techfin_fetch_body as sync_body  # noqa: E402
-from async_client import AsyncHttpClient, AsyncHttpConfig  # noqa: E402
+from common.async_client import AsyncHttpClient, AsyncHttpConfig  # noqa: E402
 
 
 def _cfg(name, default):

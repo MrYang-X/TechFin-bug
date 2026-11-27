@@ -30,7 +30,7 @@ sys.path[:0] = [
 
 import pandas as pd  # noqa: E402
 
-import crawler_common as cc  # noqa: E402
+from common import crawler_common as cc  # noqa: E402
 # noinspection PyUnresolvedReferences
 import region_rules as rr  # noqa: E402
 # noinspection PyUnresolvedReferences

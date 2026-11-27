@@ -17,11 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 for _p in Path(__file__).resolve().parents:
-    if (_p / "crawler_common.py").exists():
+    if (_p / "common" / "crawler_common.py").exists():
         sys.path.insert(0, str(_p))
         break
 else:
-    raise RuntimeError("找不到仓库根（crawler_common.py）")
+    raise RuntimeError("找不到仓库根（common/crawler_common.py）")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fetch"))
 

@@ -61,17 +61,17 @@ from typing import Any
 
 import pandas as pd
 
-# ---- 引导：通用工具在仓库根，本脚本在 A/A1/load/ ----
+# ---- 引导：通用工具在仓库根 common/ 包内，本脚本在 A/A1/load/ ----
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
 sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_TOPIC_DIR / "config"))
 
@@ -86,7 +86,7 @@ from paths import (  # noqa: E402
     write_json_atomic,
     write_run_manifest,
 )
-from crawler_common import (  # noqa: E402
+from common.crawler_common import (  # noqa: E402
     RUN_DIR_RE,
     parse_date,
     run_logging,

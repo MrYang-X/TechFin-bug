@@ -28,19 +28,19 @@ from pathlib import Path
 
 import pandas as pd
 
-# 向上找两个锚点：仓库根（crawler_common.py）与主题目录（config/topic_config.py）。
+# 向上找两个锚点：仓库根（common/crawler_common.py）与主题目录（config/topic_config.py）。
 # 脚本进了子目录后，"脚本自身目录"不再是配置所在，故必须显式定位这两处。
 _REPO_ROOT = _TOPIC_DIR = None
 for _p in Path(__file__).resolve().parents:
-    if _REPO_ROOT is None and (_p / "crawler_common.py").exists():
+    if _REPO_ROOT is None and (_p / "common" / "crawler_common.py").exists():
         _REPO_ROOT = _p
     if _TOPIC_DIR is None and (_p / "config" / "topic_config.py").exists():
         _TOPIC_DIR = _p
     if _REPO_ROOT and _TOPIC_DIR:
         break
 if not (_REPO_ROOT and _TOPIC_DIR):
-    raise RuntimeError("找不到 crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
-sys.path.insert(0, str(_REPO_ROOT))             # → crawler_common
+    raise RuntimeError("找不到 common/crawler_common.py（仓库根）或 config/topic_config.py（主题目录）")
+sys.path.insert(0, str(_REPO_ROOT))             # → common.crawler_common
 sys.path.insert(0, str(_TOPIC_DIR / "config"))  # → topic_config / extract_config
 
 # （配置目录已由上面的主题目录引导加入 sys.path）
