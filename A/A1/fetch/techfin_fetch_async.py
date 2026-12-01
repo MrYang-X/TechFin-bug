@@ -13,7 +13,10 @@
   - 附件流式下载：临时文件 → SHA1/大小/真实类型校验 → 原子替换；
   - 单一 ResultWriter 负责 index.csv 与 body_progress.csv，先落数据后台账；
   - 正文成功但附件可重试失败时，JSON 顶层仍为 ok + attach_pending，
-    body_index/body_progress 记 partial，下次运行只补附件、不重抓网页。
+    body_index/body_progress 记 partial，下次运行只补附件、不重抓网页；
+  - 断点续跑以缓存内容完整性为判据（不再依赖 body_progress.csv），台账缺失时自动补记；
+  - 本次结果劣于磁盘旧缓存（失败/无正文/附件待补）时保留旧缓存，不覆盖成功数据；
+  - Ctrl+C（优雅收尾或二次强退）后退出码 130，便于 run_all.py 中止后续步骤。
 
 用法：
   python techfin_fetch_async.py --limit 30
@@ -87,6 +90,8 @@ class ArticleResult:
     attachment_texts: list = field(default_factory=list)  # [(path, text)]
     raw_html: str | None = None
     error: str = ""
+    protected: bool = False            # 本次结果劣于旧缓存，已保留旧缓存
+    progress_status: str = ""          # 台账状态；空则沿用 index_status
 
 
 @dataclass
@@ -141,25 +146,41 @@ def _attachment_text_exists(att, cache_dir):
     return False
 
 
-def is_skippable(aid, latest_status, cache_dir):
-    """只有真正完整成功的文章才跳过：台账最后状态 ok + JSON ok + 附件无待补 + 文本齐全。"""
-    if latest_status != sync_body.OK_STATUS:
-        return False
+def _obj_quality(obj, cache_dir, check_files=True):
+    """缓存质量分级：0 无；1 正文不可用；2 正文可用但附件待补；3 完整。
+
+    check_files=False 用于本次刚抓到的结果——附件文本此刻可能还没落盘，
+    不能按磁盘判断。
+    """
+    if not obj:
+        return 0
+    if obj.get("status") != sync_body.OK_STATUS:
+        return 1
+    if not str(obj.get("body_text", "") or "").strip():
+        return 1
+    if sync_body.attachment_pending(obj):
+        return 2
+    if check_files:
+        for att in obj.get("attachments", []) or []:
+            if att.get("status") == "ok" and not _attachment_text_exists(att, cache_dir):
+                return 2
+    return 3
+
+
+def is_skippable(aid, cache_dir):
+    """缓存内容完整即跳过；不再读 body_progress.csv。
+
+    落盘顺序是「数据 → index → 台账」，进程可能在「JSON 已写、台账未写」
+    之间退出；若仍以台账为准会重抓，并可能用失败结果覆盖完整缓存。
+    TXT 只是派生文件，缺失时由 process_one_async 本地重建。
+    """
     bucket = os.path.join(cache_dir, aid[:2])
     json_path = os.path.join(bucket, f"{aid}.json")
     if not os.path.exists(json_path):
         return False
     if not os.path.exists(os.path.join(bucket, f"{aid}.txt")):
         return False
-    obj = load_json(json_path)
-    if not obj or obj.get("status") != sync_body.OK_STATUS:
-        return False
-    if sync_body.attachment_pending(obj):
-        return False
-    for att in obj.get("attachments", []) or []:
-        if att.get("status") == "ok" and not _attachment_text_exists(att, cache_dir):
-            return False
-    return True
+    return _obj_quality(load_json(json_path), cache_dir) == 3
 
 
 def load_repair_items(cache_dir):
@@ -298,7 +319,23 @@ def _blocked_or_failed_result(item, aid, url, status, page, error):
         http_status=(page.status if page is not None else ""),
         page_type="html", body_text="", body_method="empty",
         attachments=[], row=item.row, status=status)
-    return _result_from_obj(item, aid, obj, status)
+    result = _result_from_obj(item, aid, obj, status)
+    result.error = error or ""
+    return result
+
+
+def _keep_existing_cache(r, cache_dir):
+    """本次结果劣于磁盘旧缓存时返回旧对象（应保留），否则 None（正常写入）。
+
+    只看内存里的本次结果（附件文本可能还没落盘），旧缓存才查磁盘。
+    """
+    new_rank = _obj_quality(r.obj, cache_dir, check_files=False)
+    if new_rank == 3:                      # 本次已完整，直接覆盖，免读旧 JSON
+        return None
+    old = load_json(os.path.join(cache_dir, r.aid[:2], f"{r.aid}.json"))
+    if old is None:
+        return None
+    return old if _obj_quality(old, cache_dir) > new_rank else None
 
 
 async def process_one_async(item, client, ctx):
@@ -317,10 +354,18 @@ async def process_one_async(item, client, ctx):
 
     if not ctx.refresh:
         existing = load_json(json_path)
-        if (existing and existing.get("status") == sync_body.OK_STATUS
-                and sync_body.attachment_pending(existing)):
-            return await repair_attachments_async(
-                existing, json_path, client, ctx, item)
+        if existing:
+            if (existing.get("status") == sync_body.OK_STATUS
+                    and sync_body.attachment_pending(existing)):
+                return await repair_attachments_async(
+                    existing, json_path, client, ctx, item)
+            if (_obj_quality(existing, ctx.cache_dir) == 3
+                    and not os.path.exists(os.path.join(bucket, f"{aid}.txt"))):
+                # 正文与附件都完整，仅派生的 <aid>.txt 丢失：本地重建，不重抓网页
+                print(f"    [本地修复] 仅缺正文 TXT，由缓存 JSON 重建：{aid}")
+                result = _result_from_obj(item, aid, existing, "skipped")
+                result.progress_status = sync_body.OK_STATUS
+                return result
 
     # 1) 网页（或 PDF 直链）
     page, reason, blocked = await fetch_html_async(url, client, dest_dir=att_dir)
@@ -488,7 +533,7 @@ class ResultWriter:
     """唯一的索引/台账写者，避免多协程并发写同一个 CSV。"""
 
     STAT_KEYS = ("ok", "partial", "no_body", "blocked", "failed", "error",
-                 "skipped", "attach_ok", "scanned")
+                 "skipped", "attach_ok", "scanned", "protected")
 
     def __init__(self, index_path, progress_path, cache_dir, total,
                  batch_size, flush_seconds, queue_size):
@@ -551,27 +596,41 @@ class ResultWriter:
         batch.sort(key=lambda r: r.seq)
         for r in batch:
             if r.obj is not None:
-                # 先数据：附件 txt / 文章 txt / JSON
-                for path, text in r.attachment_texts:
-                    sync_body.atomic_write_text(path, text)
-                bucket = os.path.join(self.cache_dir, r.aid[:2])
-                sync_body.atomic_write_text(
-                    os.path.join(bucket, f"{r.aid}.txt"),
-                    r.obj.get("body_text", ""))
-                sync_body.atomic_write_text(
-                    os.path.join(bucket, f"{r.aid}.json"),
-                    json.dumps(r.obj, ensure_ascii=False, indent=1))
-                if r.raw_html is not None:
-                    self._write_raw_html(r.aid, r.raw_html)
+                # 最后防线：写在任何数据之前判断。否则会留下
+                # 「新附件文本已写、JSON 仍旧」的半新半旧状态。
+                kept = _keep_existing_cache(r, self.cache_dir)
+                if kept is not None:
+                    # 保住旧 JSON/TXT/附件；索引记 skipped，台账记缓存真实状态
+                    old_rank = _obj_quality(kept, self.cache_dir)
+                    r.protected = True
+                    r.index_status = "skipped"
+                    r.index_row = sync_body.build_index_row(kept, None)
+                    r.index_row["status"] = "skipped"
+                    r.progress_status = "ok" if old_rank == 3 else "partial"
+                    print(f"    [缓存保护] 本次结果劣于旧缓存，保留旧数据："
+                          f"{r.aid}{(' | ' + r.error) if r.error else ''}")
+                else:
+                    # 先数据：附件 txt / 文章 txt / JSON
+                    for path, text in r.attachment_texts:
+                        sync_body.atomic_write_text(path, text)
+                    bucket = os.path.join(self.cache_dir, r.aid[:2])
+                    sync_body.atomic_write_text(
+                        os.path.join(bucket, f"{r.aid}.txt"),
+                        r.obj.get("body_text", ""))
+                    sync_body.atomic_write_text(
+                        os.path.join(bucket, f"{r.aid}.json"),
+                        json.dumps(r.obj, ensure_ascii=False, indent=1))
+                    if r.raw_html is not None:
+                        self._write_raw_html(r.aid, r.raw_html)
             if r.index_row is not None:
                 self._index_rows.append(r.index_row)
 
         # 再索引（原子重写）
         self._write_index()
 
-        # 后台账（单写者批量追加）
+        # 后台账（单写者批量追加）；保护结果记缓存真实状态，兼容同步版续跑
         progress_rows = [
-            ("body", r.aid, r.index_status,
+            ("body", r.aid, r.progress_status or r.index_status,
              (r.index_row or {}).get("n_attachments", 0), sync_body.now_str())
             for r in batch if r.index_row is not None
         ]
@@ -580,10 +639,14 @@ class ResultWriter:
 
         # 统计与控制台按 seq 顺序汇报
         for r in batch:
-            self.stats[r.index_status] = self.stats.get(r.index_status, 0) + 1
-            if r.index_row:
-                self.stats["attach_ok"] += r.index_row.get("n_attach_ok", 0) or 0
-                self.stats["scanned"] += r.index_row.get("n_attach_scanned", 0) or 0
+            if r.protected:
+                # 旧缓存的附件数不代表本轮下载，不计入 attach_ok/scanned
+                self.stats["protected"] = self.stats.get("protected", 0) + 1
+            else:
+                self.stats[r.index_status] = self.stats.get(r.index_status, 0) + 1
+                if r.index_row:
+                    self.stats["attach_ok"] += r.index_row.get("n_attach_ok", 0) or 0
+                    self.stats["scanned"] += r.index_row.get("n_attach_scanned", 0) or 0
             self.done_count += 1
             extra = f" | {r.error}" if r.error else ""
             print(f"[{self.done_count}/{self.total}] {r.index_status:8s} "
@@ -737,14 +800,22 @@ def _error_result(item, exc):
 
 
 async def _produce(targets, queue, latest, cache_dir, refresh, stop_event,
-                   stats, worker_count):
+                   stats, worker_count, backfill_rows):
     try:
         for seq, row in targets.iterrows():
             if stop_event.is_set():
                 break
             aid = str(row["article_id"])
-            if not refresh and is_skippable(aid, latest.get(aid, ""), cache_dir):
+            if not refresh and is_skippable(aid, cache_dir):
                 stats["skipped"] += 1
+                # 缓存完整但台账缺失/落后（如中断在 JSON 与台账之间）：
+                # 补记一条 ok，避免切回同步版时被当成未抓。
+                if latest.get(aid, "") != sync_body.OK_STATUS:
+                    obj = load_json(os.path.join(
+                        cache_dir, aid[:2], f"{aid}.json")) or {}
+                    backfill_rows.append((
+                        "body", aid, sync_body.OK_STATUS,
+                        len(obj.get("attachments") or []), sync_body.now_str()))
                 continue
             await queue.put(WorkItem(seq=seq, row=row))
     finally:
@@ -795,6 +866,7 @@ async def _run_async(args, out_root, cache_dir, run_dir, paths):
 
     progress_path = os.path.join(cache_dir, cfg.BODY_PROGRESS)
     latest = load_latest_status(progress_path)
+    backfill_rows = []          # 缓存完整但台账缺失的记录，待 writer 关闭后补写
 
     writer = ResultWriter(
         index_path=paths["index"], progress_path=progress_path,
@@ -866,7 +938,8 @@ async def _run_async(args, out_root, cache_dir, run_dir, paths):
             else:
                 producer = asyncio.create_task(
                     _produce(targets, queue, latest, cache_dir, args.refresh,
-                             stop_event, writer.stats, args.concurrency),
+                             stop_event, writer.stats, args.concurrency,
+                             backfill_rows),
                     name="producer")
             shutdown.tasks.append(producer)
             if writer.error is not None:
@@ -898,6 +971,13 @@ async def _run_async(args, out_root, cache_dir, run_dir, paths):
             *(t for t in shutdown.tasks if t is not writer.task),
             return_exceptions=True)
         await writer.close()
+        # writer 已停止，此后追加台账不会与并发写入交叉
+        if backfill_rows:
+            try:
+                append_progress(progress_path, backfill_rows)
+                print(f"[台账] 补记 {len(backfill_rows)} 条缓存完整但台账缺失的记录")
+            except Exception as exc:
+                print(f"[警告] 台账补记失败：{exc}")
         ctx.parse_pool.shutdown(wait=True, cancel_futures=True)
 
     interrupted = shutdown.graceful or shutdown.hard
@@ -921,7 +1001,7 @@ def parse_args(argv=None):
     ap.add_argument("--limit", type=int, default=None, help="本轮最多抓前 N 条")
     ap.add_argument("--offset", type=int, default=0, help="跳过前 N 条（分批切片）")
     ap.add_argument("--refresh", action="store_true",
-                    help="忽略缓存与续跑台账，全量重抓")
+                    help="忽略缓存与续跑台账，全量重抓；若本次结果劣于旧缓存则保留旧缓存并记 skipped")
     ap.add_argument("--from-curated", action="store_true",
                     help="只抓 techfin_curate.py 挑出的待抓队列")
     ap.add_argument("--save-html", action="store_true",
@@ -970,7 +1050,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv=None) -> int:
     args = parse_args(argv)
     topic_dir = _TOPIC_DIR
     out_root = pipeline_root(topic_dir, args.output_dir)
@@ -992,6 +1072,8 @@ def main(argv=None):
         sync_body._print_summary(stats, total, status == "interrupted")
         if stats.get("partial"):
             print(f"  附件待补 {stats['partial']} 条（下次运行只补附件，不重抓正文）")
+        if stats.get("protected"):
+            print(f"  [缓存保护] {stats['protected']} 条本次结果劣于旧缓存，已保留旧缓存。")
     except KeyboardInterrupt:
         status = "interrupted"
         print("\n[中断] 已退出；已完成的结果已落盘，重跑会补缺口。")
@@ -999,6 +1081,12 @@ def main(argv=None):
         finish_run_manifest(run_dir, status=status, counts=stats)
         print(f"[归档] 本轮产物目录：{run_dir}")
 
+    # Ctrl+C：Shutdown 优雅收尾（interrupted=True）或信号冒泡成
+    # KeyboardInterrupt，都返回 130，使 run_all.py 的 rc != 0 判断生效。
+    if status == "interrupted":
+        return 130
+    return 0 if status == "ok" else 1
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

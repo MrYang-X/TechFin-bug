@@ -327,7 +327,7 @@ A/A1/
 │   ├── coverage_latest.json       ← TechFin-bug.py 最近一轮逐检索式覆盖率汇总
 │   ├── coverage_by_region.csv     ← TechFin-bug.py 按县级单元的覆盖率明细
 │   ├── body_cache/                ← techfin_fetch_body.py 正文缓存（跨轮复用；正文 JSON/TXT + 附件二进制）
-│   │   ├── body_progress.csv          techfin_fetch_body.py 续跑台账（source="body", plan_key=<article_id>）
+│   │   ├── body_progress.csv          运行台账（source="body", plan_key=<article_id>）；同步版据此续跑，异步版只写不读
 │   │   └── ab/ab12cd34ef56.json       正文+元数据+附件索引（按 article_id 前 2 位分桶）
 │   ├── a101_llm_cache/            ← techfin_extract_points.py LLM 结果缓存（key=article_id+prompt_version+model+md5(正文路径)）
 │   ├── a101_llm_calls.jsonl       ← techfin_extract_points.py LLM 调用审计（逐次追加，含 usage/成本/错误）
@@ -382,6 +382,15 @@ A/A1/
 
 - **状态**：正文成功但附件可重试失败时，JSON 顶层仍为 `ok` 并写 `attach_pending=true`；
   `body_index.csv` / `body_progress.csv` 记 `partial`。下次运行只补附件、不重抓网页。
+- **断点续跑**：以缓存内容完整性为判据（JSON `ok`、无待补附件、附件文本齐全、TXT 存在），
+  **不再依赖 `body_progress.csv`**——进程若在「JSON 已写、台账未写」之间中断，下次仍会正确跳过，
+  并自动补记一条 `ok` 台账。
+- **缓存保护**：本次结果劣于磁盘旧缓存（失败/无正文/附件待补）时保留旧 JSON/TXT/附件，
+  不覆盖成功数据；本轮 `body_index.csv` 记 `skipped`，台账记缓存真实状态（`ok`/`partial`），
+  汇总打印保护条数。`--refresh` 重抓同样受保护。
+- **仅缺 TXT**：正文与附件都完整、只有派生的 `<aid>.txt` 丢失时，由缓存 JSON 本地重建，不重抓网页。
+- **退出码**：正常完成 0；Ctrl+C（一次优雅收尾或二次强制取消）返回 130，`run_all.py`
+  据此中止后续 OCR/清洗/抽取步骤；其他异常非 0。
 - **永久失败**（404/403/超限/过小/robots）记 `retryable=false`，不无限重试。
 - **运行**：`python fetch/techfin_fetch_async.py --limit 30`；`--retry-attachments-only` 只补附件。
   `run_all.py --fetch-engine async|sync` 切换引擎（已验收，默认 `async`；`sync` 可回退）。
@@ -395,7 +404,7 @@ A/A1/
 - 官方源 100 条压测：99 成功、87/87 附件成功，耗时 585.6 秒，峰值 RSS 约 1.06 GB
   （主要由一个 14.7 MB PDF 的 pdfplumber 解析造成，为峰值而非泄漏）。
 - 离线专项：并发上限（单文章 2 / 单域 2 / 全局 4）、事件循环心跳（最大停顿 18ms）、
-  Ctrl+C 与断点续跑（40 条）均通过。
+  Ctrl+C 与断点续跑（40 条，中断退出码 130）均通过；缓存保护与台账补记见 `tests/test_cache_guard.py`。
 - 对照脚本：`python tests/compare_fetch_ab.py <sync_root> <async_root> --report <md>`。
 
 **`extract/techfin_extract_points.py` —— 抽已启用指标的数值数据点。** 读 `body_cache/`（**纯读，不发请求**）：

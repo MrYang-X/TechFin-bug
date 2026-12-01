@@ -4,7 +4,8 @@ Ctrl+C 优雅退出与断点续跑验收（阶段 4）
 本地慢速服务器 + 定时 SIGINT：
   - 第一次 Ctrl+C：停止接收新任务、在途任务收尾、已完成结果落盘；
   - 台账/索引可正常解析，无 .part 残留；
-  - 立即重跑：只补未完成文章，最终全部 ok。
+  - 中止时 main() 返回 130（run_all.py 据此中止后续步骤）；
+  - 立即重跑：只补未完成文章，最终全部 ok，main() 返回 0。
 
 运行：python A/A1/tests/test_shutdown_resume.py
 """
@@ -165,7 +166,8 @@ def main():
                 signal.raise_signal(signal.SIGINT)
 
             threading.Thread(target=trigger, daemon=True).start()
-            fetch_async.main(_args(out_root))
+            rc1 = fetch_async.main(_args(out_root))
+            assert rc1 == 130, f"Ctrl+C 后退出码应为 130，实际 {rc1}"
 
             # 中断后：台账/索引可读，且已完成的文章已落盘
             st = _progress(out_root)
@@ -181,7 +183,8 @@ def main():
             assert done_before < N, f"中断测试未生效（已完成 {done_before} 篇）"
 
             # 立即重跑：应跳过已完成文章，补齐其余文章
-            fetch_async.main(_args(out_root))
+            rc2 = fetch_async.main(_args(out_root))
+            assert rc2 == 0, f"续跑正常完成应为 0，实际 {rc2}"
             st2 = _progress(out_root)
             assert len(st2) == N, len(st2)
             assert all(s == "ok" for s in st2.values()), st2
