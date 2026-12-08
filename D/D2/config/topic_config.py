@@ -644,6 +644,27 @@ ATTACH_MIN_BYTES = 1024        # 小于此字节数的附件视为无效（多�
 ROBOTS_ENFORCE = True          # 是否遵守 robots.txt
 BODY_MAX_BYTES = 20 * 1024 * 1024  # 单文件下载上限（防超大附件拖垮）
 
+# ---- techfin_fetch_async.py 异步抓取参数（同步版忽略这些常量）----
+FETCH_CONCURRENCY = 8                 # 同时处理的文章数（worker + Semaphore）
+HTTP_MAX_CONNECTIONS = 16             # 全局 HTTP 连接上限
+HTTP_MAX_CONNECTIONS_PER_HOST = 2     # 单域名连接上限
+FETCH_ATTACHMENT_CONCURRENCY = 2      # 单篇文章附件并发数
+FETCH_PARSE_THREADS = 2               # 同步解析线程数（trafilatura/bs4/PDF/Excel/Word）
+FETCH_RESULT_BATCH_SIZE = 20          # 结果写入器批量大小
+FETCH_RESULT_FLUSH_SECONDS = 0.5      # 结果写入器最大等待时间（秒）
+FETCH_RESULT_QUEUE_SIZE = 16          # 结果队列上限（背压）
+FETCH_SHUTDOWN_GRACE_SECONDS = 30.0   # 第一次 Ctrl-C 的收尾宽限（秒）
+FETCH_MAX_ATTACH_ATTEMPTS = 3         # 单附件跨轮累计重试上限（达到后转永久失败）
+
+# ---- techfin_fetch_async.py 可选传输参数覆盖（CLI > 本配置 > common.async_client 默认值）----
+HTTP_CONNECT_TIMEOUT = 10.0           # 建连超时（秒）
+HTTP_READ_TIMEOUT = 30.0              # 两次读取之间/单次读取的空闲超时（秒）
+HTTP_PAGE_TIMEOUT = 60.0              # 单个网页请求的总超时（秒）
+HTTP_DOWNLOAD_TIMEOUT = 300.0         # 单个附件下载的总超时（秒）
+HTTP_MAX_RETRIES = 3                  # 首次之外的最大重试次数（连接异常/超时/5xx/429）
+HTTP_HTML_MAX_BYTES = 32 * 1024 * 1024  # 单页 HTML 上限（防超大页面）
+HTTP_HOST_JITTER = 0.3                # 同域限速抖动上限（秒，与同步版 polite_wait 一致）
+
 
 # ---- techfin_curate.py 语料清洗/提纯产物契约 ----
 CURATED_ACCUMULATOR = "curated_corpus.csv"    # 文章级干净语料（跨轮覆盖式重构，幂等）

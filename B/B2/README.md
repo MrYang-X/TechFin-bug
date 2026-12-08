@@ -68,6 +68,7 @@ python load/techfin_load_to_db.py --dry-run --allow-county-not-applicable
 collect/TechFin-bug.py
 collect/techfin_authoritative.py
 fetch/techfin_fetch_body.py
+fetch/techfin_fetch_async.py
 fetch/techfin_ocr.py
 clean/techfin_curate.py
 extract/techfin_extract_points.py
@@ -80,3 +81,17 @@ run_all.py
 config/paths.py
 config/region_rules.py
 ```
+
+## 异步抓取（techfin_fetch_async.py）
+
+本主题与 A/A1 共用异步抓取实现，默认走 aiohttp 异步版；`run_all.py --fetch-engine async|sync`
+可切换（默认 `async`，`sync` 可回退）。
+
+- 默认 8 篇文章并发、全局 16 连接、单域 2 连接、同域请求间隔沿用 `HOST_MIN_INTERVAL`、
+  单文章附件并发 2、解析线程 2。
+- 附件流式下载（临时文件 + SHA1/大小/真实类型校验 + 原子替换）。
+- 正文成功但附件可重试失败时，JSON 顶层保持 `ok` 并写 `attach_pending=true`，
+  `body_index.csv` / `body_progress.csv` 记 `partial`；下次运行只补附件、不重抓正文。
+- 永久失败（404/403/超限/过小/robots）记 `retryable=false`，不无限重试。
+- 参数见 `config/topic_config.py` 的 `FETCH_*` / `HTTP_*`；离线验收脚本见 `tests/`。
+- 真实数据 A/B 可在本主题采集产出累积库后，按 A1 方式执行。

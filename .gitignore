@@ -5,6 +5,9 @@ dist/
 AGENTS.md
 CLAUDE.md
 
+# 部分重要文档
+docs/科技金融指数系统.pdf
+
 # dependencies
 node_modules/
 
