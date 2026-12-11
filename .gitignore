@@ -119,3 +119,6 @@ D/*/tests/fixtures/**/d*_llm_*
 **/.git
 /PaddleOCR/**/.git
 /PaddleOCR/
+
+# 输出残留
+acl-reports/
